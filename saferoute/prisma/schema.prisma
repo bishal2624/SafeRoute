@@ -1,0 +1,219 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum ReportCategory {
+  POOR_LIGHTING
+  UNSAFE_CROSSING
+  ROAD_HAZARD
+  HARASSMENT
+  SUSPICIOUS_ACTIVITY
+  OBSTRUCTION
+  OTHER
+}
+
+enum ReportStatus {
+  UNVERIFIED
+  RESOLVED
+  HIDDEN
+  REJECTED
+}
+
+enum ReportSource {
+  COMMUNITY
+  DEMO
+}
+
+enum ConfirmationType {
+  STILL_PRESENT
+}
+
+enum ModerationActionType {
+  HIDE
+  REJECT
+  RESTORE
+  RESOLVE
+}
+
+enum JourneyStatus {
+  ACTIVE
+  COMPLETED_SAFE
+  OVERDUE
+  SOS
+  EXPIRED
+  CANCELLED
+  REVOKED
+}
+
+model User {
+  id           String    @id @default(cuid())
+  displayName  String
+  email        String    @unique
+  passwordHash String
+  role         UserRole  @default(USER)
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions          Session[]
+  reports           SafetyReport[]
+  confirmations     ReportConfirmation[]
+  moderationActions ModerationAction[]
+  journeys          Journey[]
+
+  @@index([role])
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model SafetyReport {
+  id          String         @id @default(cuid())
+  authorId    String
+  category    ReportCategory
+  severity    Int
+  description String         @db.VarChar(500)
+  lat         Float
+  lng         Float
+  occurredAt  DateTime
+  expiresAt   DateTime?
+  status      ReportStatus   @default(UNVERIFIED)
+  source      ReportSource   @default(COMMUNITY)
+  isDemo      Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  author            User                 @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  confirmations     ReportConfirmation[]
+  moderationActions ModerationAction[]
+
+  @@index([lat, lng])
+  @@index([status])
+  @@index([category])
+  @@index([createdAt])
+  @@index([isDemo])
+}
+
+model ReportConfirmation {
+  id        String           @id @default(cuid())
+  reportId  String
+  userId    String
+  type      ConfirmationType @default(STILL_PRESENT)
+  createdAt DateTime         @default(now())
+
+  report SafetyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, userId])
+  @@index([reportId])
+}
+
+model ModerationAction {
+  id          String               @id @default(cuid())
+  reportId    String
+  moderatorId String
+  action      ModerationActionType
+  reason      String?              @db.VarChar(300)
+  createdAt   DateTime             @default(now())
+
+  report    SafetyReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  moderator User         @relation(fields: [moderatorId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+  @@index([moderatorId])
+  @@index([createdAt])
+}
+
+model Journey {
+  id                String        @id @default(cuid())
+  ownerId           String
+  originLabel       String        @db.VarChar(200)
+  destinationLabel  String        @db.VarChar(200)
+  originLat         Float
+  originLng         Float
+  destLat           Float
+  destLng           Float
+  routeSummaryJson  Json?
+  isFreeForm        Boolean       @default(false)
+  status            JourneyStatus @default(ACTIVE)
+  expectedArrivalAt DateTime
+  startedAt         DateTime      @default(now())
+  endedAt           DateTime?
+  sosTriggeredAt    DateTime?
+  sosClearedAt      DateTime?
+  lastCheckInAt     DateTime?
+  isDemo            Boolean       @default(false)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  owner     User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  shares    JourneyShare[]
+  locations JourneyLocation[]
+
+  @@index([ownerId])
+  @@index([status])
+  @@index([expectedArrivalAt])
+}
+
+model JourneyShare {
+  id             String    @id @default(cuid())
+  journeyId      String
+  tokenHash      String    @unique
+  createdAt      DateTime  @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  lastAccessedAt DateTime?
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+
+  @@index([journeyId])
+  @@index([expiresAt])
+}
+
+model JourneyLocation {
+  id             String   @id @default(cuid())
+  journeyId      String
+  lat            Float
+  lng            Float
+  accuracyMeters Float?
+  capturedAt     DateTime
+  createdAt      DateTime @default(now())
+
+  journey Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+
+  @@index([journeyId, capturedAt])
+  @@index([createdAt])
+}
+
+model CachedProviderResponse {
+  id          String   @id @default(cuid())
+  cacheKey    String   @unique
+  provider    String
+  payloadJson Json
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([expiresAt])
+}

@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: saferoute-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: saferoute
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-saferoute_local_dev}
+      POSTGRES_DB: saferoute
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - saferoute_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saferoute -d saferoute"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  saferoute_pgdata:
