@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { UserRole } from "@prisma/client";
+import { Prisma, UserRole } from "@prisma/client";
 
 // Point Prisma strictly to the isolated test database before importing app modules
 const TEST_DB_URL =
@@ -40,6 +40,7 @@ import { POST as signupPost } from "@/app/api/auth/signup/route";
 import { POST as signinPost } from "@/app/api/auth/signin/route";
 import { POST as signoutPost } from "@/app/api/auth/signout/route";
 import { GET as meGet } from "@/app/api/auth/me/route";
+import { GET as healthGet } from "@/app/api/health/route";
 import { GET as reportsGet, POST as reportsPost } from "@/app/api/reports/route";
 import { PATCH as reportPatch, DELETE as reportDelete } from "@/app/api/reports/[id]/route";
 import { POST as reportConfirmPost } from "@/app/api/reports/[id]/confirm/route";
@@ -702,5 +703,67 @@ describe("SafeRoute API Integration Suite (PostgreSQL saferoute_test)", () => {
       { params: Promise.resolve({ token: shareToken }) }
     );
     expect(afterRevoke.status).toBe(410);
+  });
+
+  it("rolls back signup user creation if session creation fails and returns safe 500 error", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const origTx = prisma.$transaction.bind(prisma);
+    vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (fn: (tx: unknown) => Promise<unknown>) => {
+      return origTx(async (tx) => {
+        const fakeTx = {
+          user: tx.user,
+          session: {
+            create: async () => {
+              throw new Prisma.PrismaClientKnownRequestError("The table `public.Session` does not exist", {
+                code: "P2021",
+                clientVersion: "6.19.3",
+              });
+            },
+          },
+        };
+        return fn(fakeTx);
+      });
+    }) as unknown as typeof prisma.$transaction);
+
+    const res = await signupPost(
+      makeJsonReq("http://localhost:3000/api/auth/signup", "POST", {
+        displayName: "Rollback User",
+        email: "rollback@test.local",
+        password: "Password123",
+      })
+    );
+
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("INTERNAL_ERROR");
+    expect(body.error.message).toBe("Unable to complete sign up right now.");
+
+    const existingUser = await prisma.user.findUnique({ where: { email: "rollback@test.local" } });
+    expect(existingUser).toBeNull();
+    expect(consoleSpy).toHaveBeenCalled();
+    expect(String(consoleSpy.mock.calls[0]?.[0] ?? "")).toContain("P2021");
+    consoleSpy.mockRestore();
+  });
+
+  it("reports healthy DB and distinguishes missing schema migrations in /api/health", async () => {
+    const okRes = await healthGet();
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as { status: string; database: string };
+    expect(okBody.status).toBe("ok");
+    expect(okBody.database).toBe("connected");
+
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(prisma.safetyReport, "count").mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("The table `public.SafetyReport` does not exist", {
+        code: "P2021",
+        clientVersion: "6.19.3",
+      })
+    );
+
+    const degradedRes = await healthGet();
+    expect(degradedRes.status).toBe(503);
+    const degradedBody = (await degradedRes.json()) as { status: string; database: string };
+    expect(degradedBody).toEqual({ status: "degraded", database: "schema_not_migrated" });
+    consoleSpy.mockRestore();
   });
 });

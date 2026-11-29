@@ -69,8 +69,27 @@ export async function requireModeratorUser(): Promise<
   return { user: auth.user };
 }
 
+function sanitizeErrorMessage(raw: string): string {
+  return raw
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^:@\s/]+:[^@\s/]+@/gi, "$1[REDACTED]@")
+    .replace(/\b(password|passwd|secret|token|authorization)\s*[:=]\s*\S+/gi, "$1=[REDACTED]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]");
+}
+
+function extractErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const record = err as { code?: unknown; errorCode?: unknown };
+  if (typeof record.code === "string" && record.code) return record.code;
+  if (typeof record.errorCode === "string" && record.errorCode) return record.errorCode;
+  return undefined;
+}
+
 export function logServerError(context: string, err: unknown): void {
   // Never log secrets, session tokens, passwords, or precise user coordinates.
-  const message = err instanceof Error ? err.message : "Unknown server error";
-  console.error(`[SafeRoute:${context}] ${message}`);
+  const name = err instanceof Error && err.name ? err.name : "Error";
+  const code = extractErrorCode(err);
+  const rawMessage = err instanceof Error ? err.message : "Unknown server error";
+  const safeMessage = sanitizeErrorMessage(rawMessage).replace(/\s+/g, " ").trim();
+  const codeSuffix = code ? ` (${code})` : "";
+  console.error(`[SafeRoute:${context}] ${name}${codeSuffix}: ${safeMessage}`);
 }

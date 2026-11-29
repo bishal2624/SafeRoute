@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { JourneyStatus, UserRole } from "@prisma/client";
+import { logServerError } from "@/lib/api/http";
 import { canEditOrDeleteReport, isModeratorRole } from "@/lib/auth/session";
 import {
   canTransitionJourney,
@@ -123,5 +124,29 @@ describe("Permission helpers", () => {
     expect(canEditOrDeleteReport(normalUser, "u1")).toBe(true);
     expect(canEditOrDeleteReport(normalUser, "u2")).toBe(false);
     expect(canEditOrDeleteReport(modUser, "u2")).toBe(true);
+  });
+});
+
+describe("Safe server error logging", () => {
+  it("logs error name and Prisma code while redacting embedded credentials and tokens", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const err = Object.assign(
+      new Error(
+        "Failed connecting postgresql://dbuser:SuperSecretPass!@db.example.com:5432/saferoute Bearer tok_abc123"
+      ),
+      { name: "PrismaClientInitializationError", code: "P1001" }
+    );
+
+    logServerError("signup", err);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    const logged = String(spy.mock.calls[0]?.[0] ?? "");
+    expect(logged).toContain("[SafeRoute:signup]");
+    expect(logged).toContain("PrismaClientInitializationError (P1001)");
+    expect(logged).not.toContain("SuperSecretPass!");
+    expect(logged).not.toContain("tok_abc123");
+    expect(logged).toContain("postgresql://[REDACTED]@db.example.com:5432/saferoute");
+
+    spy.mockRestore();
   });
 });

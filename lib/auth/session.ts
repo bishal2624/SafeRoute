@@ -21,7 +21,10 @@ export function hashToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-export async function createSession(userId: string): Promise<{
+export async function createSession(
+  userId: string,
+  db: Pick<typeof prisma, "session"> = prisma
+): Promise<{
   token: string;
   expiresAt: Date;
 }> {
@@ -29,7 +32,7 @@ export async function createSession(userId: string): Promise<{
   const tokenHash = hashToken(token);
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
 
-  await prisma.session.create({
+  await db.session.create({
     data: {
       userId,
       tokenHash,

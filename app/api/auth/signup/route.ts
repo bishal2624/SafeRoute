@@ -38,22 +38,31 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (!process.env.DATABASE_URL?.trim()) {
+      logServerError("signup", new Error("DATABASE_URL environment variable is missing."));
+      return jsonError(500, "INTERNAL_ERROR", "Unable to complete sign up right now.");
+    }
+
     const passwordHash = await hashPassword(parsed.data.password);
-    const user = await prisma.user.create({
-      data: {
-        displayName: parsed.data.displayName,
-        email: parsed.data.email,
-        passwordHash,
-      },
-      select: {
-        id: true,
-        displayName: true,
-        email: true,
-        role: true,
-      },
+    const { user, session } = await prisma.$transaction(async (tx) => {
+      const createdUser = await tx.user.create({
+        data: {
+          displayName: parsed.data.displayName,
+          email: parsed.data.email,
+          passwordHash,
+        },
+        select: {
+          id: true,
+          displayName: true,
+          email: true,
+          role: true,
+        },
+      });
+
+      const createdSession = await createSession(createdUser.id, tx);
+      return { user: createdUser, session: createdSession };
     });
 
-    const session = await createSession(user.id);
     await setSessionCookie(session.token, session.expiresAt);
 
     return NextResponse.json({ user }, { status: 201 });

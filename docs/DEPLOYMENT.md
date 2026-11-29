@@ -18,10 +18,15 @@ Copy `.env.example` to `.env` (or configure secrets in your hosting provider) an
 ## 3. Database Migration & Build Commands
 ```bash
 npm ci
+npx prisma generate
 npx prisma migrate deploy
 npm run build
 npm run start
 ```
+
+> **Managed PostgreSQL & Serverless Notes:**
+> - Always run `npx prisma migrate deploy` against your production `DATABASE_URL` before serving traffic. If tables are missing (`P2021`), `GET /api/health` returns `503` with `{"status":"degraded","database":"schema_not_migrated"}` and signup/auth writes will fail cleanly without creating partial records.
+> - Managed providers (Neon, Supabase, Render, Railway, RDS) typically require TLS (`?sslmode=require`). If using a connection pooler / PgBouncer transaction pooler, append `?pgbouncer=true` to `DATABASE_URL`.
 
 ## 4. Production Considerations
 - **Rate Limiting:** `lib/rate-limit/limiter.ts` uses an in-memory sliding window suitable for single-instance servers. For horizontally scaled or serverless deployments, replace it with Redis/Upstash-backed distributed rate limiting.
